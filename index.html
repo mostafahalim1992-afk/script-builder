@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>أداة بناء سكريبت 45 ثانية</title>
+<title>أداة بناء سكريبت فيديو</title>
 <style>
 :root{
   --bg:#f4f5f7; --card:#fff; --ink:#1d2630; --muted:#5a6672; --line:#d5dbe2;
@@ -18,6 +18,9 @@ h2{font-size:17px;margin:20px 0 8px;color:var(--accent)}
 .langbar{display:flex;gap:8px;margin:0 0 12px}
 .chip{flex:0 0 auto;width:auto;min-height:0;margin:0;padding:7px 14px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:14px;font-weight:600;cursor:pointer}
 .chip[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
+.durbar{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+.durbar .durlab{flex:1 1 100%;font-size:14px;font-weight:700;color:var(--muted);margin:0}
+.durbar .chip{flex:1 1 0;min-height:40px;padding:7px 10px;font-size:15px}
 form{background:var(--card);padding:14px;border-radius:12px;border:1px solid var(--line)}
 label{display:block;margin:0 0 14px;font-weight:600;font-size:15px}
 input,select,textarea{display:block;width:100%;margin-top:6px;padding:10px;font-size:16px;font-family:inherit;border:1px solid #b9c2cc;border-radius:9px;background:#fff;color:var(--ink);font-weight:400}
@@ -77,7 +80,7 @@ button:disabled{opacity:.6;cursor:default}
 </head>
 <body>
 <main>
-  <h1 id="title">أداة بناء سكريبت فيديو 45 ثانية</h1>
+  <h1 id="title">أداة بناء سكريبت فيديو</h1>
   <p class="note" id="note"></p>
   <div class="langbar" role="group">
     <button type="button" class="chip" data-lang="ar" aria-pressed="true">عربي</button>
@@ -90,6 +93,12 @@ button:disabled{opacity:.6;cursor:default}
   </nav>
 
   <section id="panel-ai">
+    <div class="durbar" role="group" aria-labelledby="l-dur">
+      <span class="durlab" id="l-dur"></span>
+      <button type="button" class="chip dur" data-dur="45" aria-pressed="true">45</button>
+      <button type="button" class="chip dur" data-dur="60" aria-pressed="false">60</button>
+      <button type="button" class="chip dur" data-dur="90" aria-pressed="false">90</button>
+    </div>
     <div class="keycard" id="keycard">
       <h3 id="keyTitle"></h3>
       <div class="keyrow" id="keySaved" hidden>
@@ -160,23 +169,54 @@ button:disabled{opacity:.6;cursor:default}
 (function () {
 "use strict";
 
-/* fixed structure: beat, start second, end second (total 45) */
-var STRUCT = [
-  { k: 'hook',   from: 0,  to: 5  },
-  { k: 'setup',  from: 5,  to: 13 },
-  { k: 'stat',   from: 13, to: 20 },
-  { k: 'twist',  from: 20, to: 32 },
-  { k: 'ending', from: 32, to: 41 },
-  { k: 'cta',    from: 41, to: 45 }
-];
-var TOTAL = 45;
+/* ==STRUCT-START== */
+/* Beat structures. A longer video gets more beats with their own job, not the
+   same six stretched out: 60s adds the background beat, 90s adds the aftermath
+   after the twist. Every beat keeps its own seconds, so the counter, the word
+   budget and the prompt all come from the same table. */
+var STRUCTS = {
+  45: [
+    { k: 'hook',   from: 0,  to: 5  },
+    { k: 'setup',  from: 5,  to: 13 },
+    { k: 'stat',   from: 13, to: 20 },
+    { k: 'twist',  from: 20, to: 32 },
+    { k: 'ending', from: 32, to: 41 },
+    { k: 'cta',    from: 41, to: 45 }
+  ],
+  60: [
+    { k: 'hook',    from: 0,  to: 6  },
+    { k: 'setup',   from: 6,  to: 16 },
+    { k: 'stat',    from: 16, to: 25 },
+    { k: 'context', from: 25, to: 36 },
+    { k: 'twist',   from: 36, to: 50 },
+    { k: 'ending',  from: 50, to: 56 },
+    { k: 'cta',     from: 56, to: 60 }
+  ],
+  90: [
+    { k: 'hook',      from: 0,  to: 6  },
+    { k: 'setup',     from: 6,  to: 18 },
+    { k: 'stat',      from: 18, to: 28 },
+    { k: 'context',   from: 28, to: 42 },
+    { k: 'twist',     from: 42, to: 58 },
+    { k: 'aftermath', from: 58, to: 74 },
+    { k: 'ending',    from: 74, to: 86 },
+    { k: 'cta',       from: 86, to: 90 }
+  ]
+};
+var DURS = [45, 60, 90];
+var STRUCT = STRUCTS[45];   /* the manual builder keeps its fixed 45 seconds */
+var TOTAL = 45;             /* manual builder length, in seconds */
+var DURATION = 45;          /* the generator's target length, in seconds */
 var WPS = { fast: 3.0, normal: 2.6, slow: 2.2 };   /* words spoken per second */
+function structFor(d) { return STRUCTS[d] || STRUCTS[45]; }
+function beatMax(dur, wps) { return Math.max(4, Math.round(dur * wps)); }
+/* ==STRUCT-END== */
 
 var T = {
 ar: {
   dir: 'rtl', code: 'ar', q: '؟',
-  title: 'أداة بناء سكريبت فيديو 45 ثانية',
-  note: 'المولّد بيكتب السكريبت من أول مرة: انت بتحط اللاعب واللقطة، وهو بيرجّع 45 ثانية كاملة، كل جزء بكام ثانية، والجملة اللي تتقال، واللي يظهر على الشاشة، واللقطة. والبناء اليدوي موجود في التاب التاني لو النت قطع أو المفتاح مش معاك.',
+  title: 'أداة بناء سكريبت فيديو',
+  note: 'المولّد بيكتب السكريبت من أول مرة: انت بتحط اللاعب واللقطة، وبتختار طول الفيديو 45 أو 60 أو 90 ثانية، وهو بيرجّع الفيديو كامل، كل جزء بكام ثانية، والجملة اللي تتقال، واللي يظهر على الشاشة، واللقطة. والبناء اليدوي موجود في التاب التاني لو النت قطع أو المفتاح مش معاك.',
   l: { topic: 'الحكاية في سطر', name: 'البطل (لاعب أو فريق)', setup: 'الصورة قبل الحدث', stat: 'الرقم اللي بيحسم الكلام', twist: 'التويست — اللي محدش شافه', ending: 'آخر لقطة أو آخر جملة', hook: 'شكل الهوك', pace: 'سرعة الكلام' },
   ph: {
     topic: 'هدف صلاح القاتل في ليفربول',
@@ -204,13 +244,13 @@ ar: {
   pShot: 'الصورة',
   wUnit: 'كلمة',
   secUnit: 'ثانية',
-  okPill: 'الطول مظبوط لـ 45 ثانية',
-  shortPill: 'أقصر من 45 ثانية بـ ',
-  overPill: 'أطول من 45 ثانية بـ ',
+  okPill: 'الطول مظبوط لـ {n} ثانية',
+  shortPill: 'أقصر من {n} ثانية بـ ',
+  overPill: 'أطول من {n} ثانية بـ ',
   hintShort: 'ناقص حوالي {n} كلمة. أحسن مكان تزوّد فيه تفاصيل هو التويست، وبعده الصورة قبل. الهوك سايبه قصير عن قصد.',
-  hintLong: 'أطول من 45 ثانية. اختصر الجمل نفسها، أو غيّر سرعة الكلام لـ"سريع" لو ينفع تتقال أسرع.',
+  hintLong: 'أطول من {n} ثانية. اختصر الجمل نفسها، أو غيّر سرعة الكلام لـ"سريع" لو ينفع تتقال أسرع.',
   limit: 'المولّد محتاج مفتاح Gemini ونت. لو حصلت مشكلة، البناء اليدوي شغال أوفلاين وبيستخدم نفس الهيكل. اقرا أي سكريبت جاي من المولّد قبل ما تصوّره: انت اللي بتقول الكلام في الآخر، فصلّح أي جملة مش طالعة بصوتك.',
-  beatNames: { hook: 'الهوك', setup: 'الصورة قبل', stat: 'الرقم', twist: 'التويست', ending: 'آخر لقطة', cta: 'الدعوة' },
+  beatNames: { hook: 'الهوك', setup: 'الصورة قبل', stat: 'الرقم', context: 'الخلفية', twist: 'التويست', aftermath: 'اللي بعد التويست', ending: 'آخر لقطة', cta: 'الدعوة' },
   countNums: ['١', '٢', '٣'],
   hooks: {
     question: ['إيه اللي حصل في {topic}؟', '{topic}؟ الحكاية مش زي ما سمعتها.'],
@@ -238,7 +278,7 @@ ar: {
     ending: ['سلو موشن، وتفضل ثابتة ثانيتين بعد آخر كلمة.', 'فيديو أرشيف لـ{name}، يبهت على أسود.'],
     cta: ['شاشة نص بسيطة: تابعنا. لوجو القناة صغير في الركن.', 'لقطة أخيرة ونص السؤال على الشاشة، وسهم على الكومنت.']
   },
-  caption: '{topic}.\nالحكاية كاملة في 45 ثانية — {name}، والرقم اللي بيحسم الكلام: {stat}.',
+  caption: '{topic}.\nالحكاية كاملة في {n} ثانية — {name}، والرقم اللي بيحسم الكلام: {stat}.',
   tagsExtra: ['كورة', 'كرة_القدم', 'الدقيقة_الإضافية'],
   exampleData: {
     topic: 'هدف صلاح القاتل في ليفربول', name: 'محمد صلاح',
@@ -250,8 +290,8 @@ ar: {
 },
 en: {
   dir: 'ltr', code: 'en', q: '?',
-  title: '45-second video script builder',
-  note: 'The generator writes the script: you give the player and the moment and it returns the full 45 seconds, timings, the line to say, the on-screen text and the shot. The manual builder is still there in the other tab if the network or the key fails.',
+  title: 'Video script builder',
+  note: 'The generator writes the script: you give the player and the moment and you pick 45, 60 or 90 seconds, and it returns the full script, timings, the line to say, the on-screen text and the shot. The manual builder is still there in the other tab if the network or the key fails.',
   l: { topic: 'The story in one line', name: 'The lead (player or club)', setup: 'The picture before it happened', stat: 'The number that settles it', twist: 'The twist nobody saw', ending: 'Last shot or last line', hook: 'Hook style', pace: 'Speaking pace' },
   ph: {
     topic: "Salah's last-minute winner against Liverpool",
@@ -279,13 +319,13 @@ en: {
   pShot: 'Shot',
   wUnit: 'words',
   secUnit: 'sec',
-  okPill: 'fits 45 seconds',
-  shortPill: 'under 45 seconds by ',
-  overPill: 'over 45 seconds by ',
+  okPill: 'fits {n} seconds',
+  shortPill: 'under {n} seconds by ',
+  overPill: 'over {n} seconds by ',
   hintShort: 'About {n} words short. The best place to add real detail is the twist, then the picture before. Keep the hook short on purpose.',
-  hintLong: 'Runs past 45 seconds. Cut the lines themselves, or switch the pace to Fast if it can be read faster.',
+  hintLong: 'Runs past {n} seconds. Cut the lines themselves, or switch the pace to Fast if it can be read faster.',
   limit: 'The generator needs a Gemini key and a connection. If either fails, the manual builder works offline with the same structure. Read any generated script before you record it: you are the one saying it, so fix any line that does not sound like you.',
-  beatNames: { hook: 'Hook', setup: 'The picture before', stat: 'The number', twist: 'The twist', ending: 'Last shot', cta: 'Call to action' },
+  beatNames: { hook: 'Hook', setup: 'The picture before', stat: 'The number', context: 'The background', twist: 'The twist', aftermath: 'What came after', ending: 'Last shot', cta: 'Call to action' },
   countNums: ['1', '2', '3'],
   hooks: {
     question: ['What actually happened in {topic}?', '{topic}: not the story you heard.'],
@@ -313,7 +353,7 @@ en: {
     ending: ['Slow motion, hold still for two seconds after the last word.', 'Archive of {name}, fading to black.'],
     cta: ['Plain text screen: follow us. Small channel logo in the corner.', 'Last shot with the question as text on screen, arrow pointing at the comments.']
   },
-  caption: '{topic}.\nThe full story in 45 seconds — {name}, and the number that settles it: {stat}.',
+  caption: '{topic}.\nThe full story in {n} seconds — {name}, and the number that settles it: {stat}.',
   tagsExtra: ['football', 'TheAddedMinute', 'shorts'],
   exampleData: {
     topic: "Salah's last-minute winner against Liverpool", name: 'Mohamed Salah',
@@ -396,7 +436,7 @@ function applyLang() {
   $('h-script').textContent = t.hScript;
   $('h-caption').textContent = t.hCaption;
   limitEl.textContent = t.limit;
-  Array.prototype.forEach.call(document.querySelectorAll('.chip'), function (c) {
+  Array.prototype.forEach.call(document.querySelectorAll('.chip[data-lang]'), function (c) {
     c.setAttribute('aria-pressed', c.getAttribute('data-lang') === lang ? 'true' : 'false');
   });
   if (last) render();
@@ -427,7 +467,7 @@ function build() {
   var wps = WPS[pace] || WPS.normal;
   var vars = {
     topic: v.topic, name: v.name, setup: v.setup, stat: v.stat,
-    twist: v.twist, ending: v.ending,
+    twist: v.twist, ending: v.ending, n: TOTAL,
     topicS: shorten(v.topic, 5), nameS: shorten(v.name, 3), setupS: shorten(v.setup, 5)
   };
   var seed = hash(v.topic + '|' + v.name + '|' + v.setup + '|' + v.stat + '|' + v.twist + '|' + v.ending);
@@ -470,7 +510,7 @@ function build() {
   var est = Math.round(totalWords / wps);
 
   last = {
-    beats: beats, totalWords: totalWords, est: est, wps: wps, pace: pace, style: style,
+    beats: beats, totalWords: totalWords, est: est, wps: wps, pace: pace, style: style, dur: TOTAL,
     caption: fill(t.caption, vars),
     tags: buildTags(v, t)
   };
@@ -516,19 +556,20 @@ function pill(text, cls) {
 function render() {
   var t = L(), d = last;
   if (!d) return;
-  var over = d.est - TOTAL, short = TOTAL - d.est, hint = '', cls = '', status;
+  var target = d.dur || TOTAL;
+  var over = d.est - target, short = target - d.est, hint = '', cls = '', status;
 
   summaryEl.textContent = '';
   if (over > 0) {
     cls = 'bad';
-    hint = t.hintLong;
-    status = t.overPill + over + ' ' + t.secUnit;
+    hint = t.hintLong.replace('{n}', target);
+    status = t.overPill.replace('{n}', target) + over + ' ' + t.secUnit;
   } else if (short > 0) {
     cls = 'warn';
     hint = t.hintShort.replace('{n}', Math.round(short * d.wps));
-    status = t.shortPill + short + ' ' + t.secUnit;
+    status = t.shortPill.replace('{n}', target) + short + ' ' + t.secUnit;
   } else {
-    status = t.okPill;
+    status = t.okPill.replace('{n}', target);
   }
   summaryEl.appendChild(pill(d.totalWords + ' ' + t.wUnit, ''));
   summaryEl.appendChild(pill('≈ ' + d.est + ' ' + t.secUnit, cls));
@@ -586,7 +627,7 @@ function stamp() {
 }
 function downloadTxt() {
   if (!last) return;
-  var name = 'script-45s-' + stamp() + '.txt';
+  var name = 'script-' + ((last && last.dur) || TOTAL) + 's-' + stamp() + '.txt';
   var blob = new Blob(['\ufeff' + fullText()], { type: 'text/plain;charset=utf-8' });
   var url = URL.createObjectURL(blob);
   var a = document.createElement('a');
@@ -642,7 +683,7 @@ downloadTxtBtn.addEventListener('click', downloadTxt);
 ['setup', 'twist', 'ending'].forEach(function (k) {
   $(k).addEventListener('input', function () { grow(this); });
 });
-Array.prototype.forEach.call(document.querySelectorAll('.chip'), function (c) {
+Array.prototype.forEach.call(document.querySelectorAll('.chip[data-lang]'), function (c) {
   c.addEventListener('click', function () {
     var want = c.getAttribute('data-lang');
     if (want === lang) return;
@@ -675,6 +716,8 @@ var ERR_CODE = { key: 'errKey', rate: 'errRate', server: 'errServer', model: 'er
 var G = {
   ar: {
     tabAi: 'المولّد', tabManual: 'بناء يدوي',
+    durLabel: 'طول الفيديو',
+    durChip: '{n} ثانية',
     keyTitle: 'مفتاح Gemini',
     lKey: 'الصق المفتاح هنا',
     phKey: '••••••••••••',
@@ -695,8 +738,8 @@ var G = {
     wait: '{s} ثانية',
     slow: 'بياخد وقت أطول من المعتاد، استنى شوية كمان.',
     regen: 'اكتب نسخة تانية',
-    hintShortAi: 'ناقص حوالي {n} كلمة عشان توصل لـ 45 ثانية. زوّد تفاصيل اللقطة، أو حط رقم في خانة الزاوية، واضغط "اكتب نسخة تانية".',
-    hintLongAi: 'السكريبت أطول من 45 ثانية. اكتب نسخة تانية، ولو فضل طويل اختصر اللقطة نفسها.',
+    hintShortAi: 'ناقص حوالي {n} كلمة عشان توصل للطول اللي اخترته. زوّد تفاصيل اللقطة، أو حط رقم في خانة الزاوية، واضغط "اكتب نسخة تانية".',
+    hintLongAi: 'السكريبت أطول من الطول اللي اخترته. اكتب نسخة تانية، ولو فضل طويل اختصر اللقطة نفسها.',
     srcAi: 'من المولّد',
     srcManual: 'بناء يدوي',
     errNoKey: 'محتاج تحط مفتاح Gemini الأول. المفتاح مجاني، والخطوات في الكارت فوق.',
@@ -716,6 +759,8 @@ var G = {
   },
   en: {
     tabAi: 'Generator', tabManual: 'Manual builder',
+    durLabel: 'Video length',
+    durChip: '{n} seconds',
     keyTitle: 'Gemini key',
     lKey: 'Paste the key here',
     phKey: '••••••••••••',
@@ -736,8 +781,8 @@ var G = {
     wait: '{s}s',
     slow: 'Taking longer than usual, hang on.',
     regen: 'Write another version',
-    hintShortAi: 'About {n} words short of 45 seconds. Add detail to the moment, or put a number in the angle field, then press Write another version.',
-    hintLongAi: 'The script runs past 45 seconds. Write another version, and if it still runs long, shorten the moment.',
+    hintShortAi: 'About {n} words short of the length you picked. Add detail to the moment, or put a number in the angle field, then press Write another version.',
+    hintLongAi: 'The script runs past the length you picked. Write another version, and if it still runs long, shorten the moment.',
     srcAi: 'From the generator',
     srcManual: 'Manual build',
     errNoKey: 'You need a Gemini key first. It is free, and the steps are in the card above.',
@@ -757,57 +802,85 @@ var G = {
   }
 };
 
-var SYS_PROMPT =
-'أنت كاتب سكريبتات لقناة قصص كورة بالعربي اسمها "الدقيقة الإضافية". بتكتب سكريبت فيديو واحد طوله 45 ثانية، بيتكلم بصوت راوي واحد.\n' +
-'\n' +
-'قواعد الكتابة:\n' +
-'- مصري عامي بسيط، جمل قصيرة، زي واحد بيحكي حكاية لصاحبه.\n' +
-'- ممنوع: إيموجي، هاشتاجات جوه السكريبت، وأي كلام زي "في الفيديو ده هنتكلم" أو "خلونا نتعرف" أو "وفي النهاية".\n' +
-'- الهوك في أول 5 ثواني يبدأ من نص الحكاية أو من لحظة مش متوقعة، من غير مقدمة.\n' +
-'- الرقم لازم يكون من المدخلات. لو مفيش رقم، استخدم تفصيلة حقيقية من اللقطة نفسها، ومتخترعش رقم.\n' +
-'- متضيفش أحداث ولا تصريحات ولا أسماء مش موجودة في المدخلات. لو محتاج تفصيلة ناقصة، اكتبها كسؤال مش كحقيقة.\n' +
-'- "اللقطة" (shot) بتوصف إيه اللي يتصوّر: أرشيف، جرافيك، سلو موشن، كلوز أب. سطر واحد قصير.\n' +
-'- "على الشاشة" (screen): 5 كلمات بالكتير، أو رقم.\n' +
-'- التويست أهم جزء في الفيديو، وهو اللي يخلي الناس تكمّل.\n' +
-'- الهوك والـ cta كلام يتقال بصوت عالي، مش وصف.\n' +
-'- الرد كله قصير: كل جزء في سطر واحد جوه حد الكلمات بتاعه، ومفيش زحمة كلام.\n' +
-'- الرد لازم يكون JSON كامل ومقفول لآخره. لو حسيت إنك مش هتخلص، اختصر الكلام مش الهيكل.\n' +
-'\n' +
-'الهيكل: 6 أجزاء بالترتيب ده بالظبط، وكل جزء له حد أقصى للكلمات:\n' +
-'1) hook: من 0 لـ 5 ثواني، 12 كلمة.\n' +
-'2) setup: من 5 لـ 13، 20 كلمة.\n' +
-'3) stat: من 13 لـ 20، 18 كلمة.\n' +
-'4) twist: من 20 لـ 32، 30 كلمة.\n' +
-'5) ending: من 32 لـ 41، 22 كلمة.\n' +
-'6) cta: من 41 لـ 45، 10 كلمات.\n' +
-'\n' +
-'رجّع JSON بس، من غير أي كلام قبله ولا بعده، بالشكل ده بالظبط:\n' +
-'{"beats":[{"key":"hook","voice":"","screen":"","shot":""},{"key":"setup","voice":"","screen":"","shot":""},{"key":"stat","voice":"","screen":"","shot":""},{"key":"twist","voice":"","screen":"","shot":""},{"key":"ending","voice":"","screen":"","shot":""},{"key":"cta","voice":"","screen":"","shot":""}],"caption":"","tags":["#...","#..."]}\n' +
-'caption: سطرين بالكتير، يتكتبوا كبوست مع الفيديو. tags: من 3 لـ 5 هاشتاجات عربية من غير مسافات.';
-
-var GEN_SCHEMA = {
-  type: 'object',
-  properties: {
-    beats: {
-      type: 'array', minItems: 6, maxItems: 6,
-      items: {
-        type: 'object',
-        properties: {
-          key: { type: 'string', enum: ['hook', 'setup', 'stat', 'twist', 'ending', 'cta'] },
-          voice: { type: 'string', description: 'الجملة اللي تتقال بصوت عالي' },
-          screen: { type: 'string', description: 'النص اللي يظهر على الشاشة، 5 كلمات بالكتير' },
-          shot: { type: 'string', description: 'وصف اللقطة' }
-        },
-        required: ['key', 'voice', 'screen', 'shot'],
-        propertyOrdering: ['key', 'voice', 'screen', 'shot']
-      }
-    },
-    caption: { type: 'string' },
-    tags: { type: 'array', items: { type: 'string' } }
-  },
-  required: ['beats', 'caption', 'tags'],
-  propertyOrdering: ['beats', 'caption', 'tags']
+/* ==GEN-PROMPT-START== */
+/* The prompt and the schema are built from the beat table of the chosen
+   length, so the word budget the model is given is exactly the one the counter
+   checks, and a longer video really gets more beats rather than longer ones. */
+var BEAT_JOB = {
+  hook: 'ابدأ من نص الحكاية أو من لحظة مش متوقعة، من غير مقدمة',
+  setup: 'الصورة اللي كانت قبل الحدث',
+  stat: 'الرقم اللي بيحسم الكلام',
+  context: 'الخلفية اللي بتخلي الرقم واللقطة لهم معنى: إيه اللي كان بيحصل قبلها',
+  twist: 'التويست اللي محدش شافه',
+  aftermath: 'اللي حصل بعد التويست، وأثره على اللاعب والفريق',
+  ending: 'آخر لقطة أو آخر جملة',
+  cta: 'دعوة قصيرة للتفاعل'
 };
+function wordPlan(dur) {
+  return structFor(dur).map(function (b) {
+    return { k: b.k, from: b.from, to: b.to, max: beatMax(b.to - b.from, WPS_AI) };
+  });
+}
+function sysPrompt(dur) {
+  var plan = wordPlan(dur);
+  var lines = plan.map(function (b, i) {
+    return (i + 1) + ') ' + b.k + ': من ' + b.from + ' لـ ' + b.to + ' ثانية، ' + b.max + ' كلمة. ' + (BEAT_JOB[b.k] || '');
+  }).join('\n');
+  var shape = '{"beats":[' + plan.map(function (b) {
+    return '{"key":"' + b.k + '","voice":"","screen":"","shot":""}';
+  }).join(',') + '],"caption":"","tags":["#...","#..."]}';
+  return 'أنت كاتب سكريبتات لقناة قصص كورة بالعربي اسمها "الدقيقة الإضافية". بتكتب سكريبت فيديو واحد طوله ' + dur + ' ثانية، بيتكلم بصوت راوي واحد.\n' +
+    '\n' +
+    'قواعد الكتابة:\n' +
+    '- مصري عامي بسيط، جمل قصيرة، زي واحد بيحكي حكاية لصاحبه.\n' +
+    '- ممنوع: إيموجي، هاشتاجات جوه السكريبت، وأي كلام زي "في الفيديو ده هنتكلم" أو "خلونا نتعرف" أو "وفي النهاية".\n' +
+    '- الهوك في أول ثواني يبدأ من نص الحكاية أو من لحظة مش متوقعة، من غير مقدمة.\n' +
+    '- الرقم لازم يكون من المدخلات. لو مفيش رقم، استخدم تفصيلة حقيقية من اللقطة نفسها، ومتخترعش رقم.\n' +
+    '- متضيفش أحداث ولا تصريحات ولا أسماء مش موجودة في المدخلات. لو محتاج تفصيلة ناقصة، اكتبها كسؤال مش كحقيقة.\n' +
+    '- كل جزء له شغل مختلف عن اللي قبله. الطول بيتبني بأجزاء أكتر وتفاصيل حقيقية من اللقطة، مش بإعادة نفس الفكرة بصياغتين ولا بحشو كلام.\n' +
+    '- "اللقطة" (shot) بتوصف إيه اللي يتصوّر: أرشيف، جرافيك، سلو موشن، كلوز أب. سطر واحد قصير.\n' +
+    '- "على الشاشة" (screen): 5 كلمات بالكتير، أو رقم.\n' +
+    '- التويست أهم جزء في الفيديو، وهو اللي يخلي الناس تكمّل.\n' +
+    '- الهوك والـ cta كلام يتقال بصوت عالي، مش وصف.\n' +
+    '- الرد كله قصير: كل جزء في سطر واحد جوه حد الكلمات بتاعه، ومفيش زحمة كلام.\n' +
+    '- الرد لازم يكون JSON كامل ومقفول لآخره. لو حسيت إنك مش هتخلص، اختصر الكلام مش الهيكل.\n' +
+    '\n' +
+    'الهيكل: ' + plan.length + ' أجزاء بالترتيب ده بالظبط، وكل جزء له حد أقصى للكلمات:\n' +
+    lines + '\n' +
+    '\n' +
+    'رجّع JSON بس، من غير أي كلام قبله ولا بعده، بالشكل ده بالظبط:\n' +
+    shape + '\n' +
+    'caption: سطرين بالكتير، يتكتبوا كبوست مع الفيديو. tags: من 3 لـ 5 هاشتاجات عربية من غير مسافات.';
+}
+
+function genSchema(dur) {
+  var plan = wordPlan(dur);
+  var keys = plan.map(function (b) { return b.k; });
+  return {
+    type: 'object',
+    properties: {
+      beats: {
+        type: 'array', minItems: plan.length, maxItems: plan.length,
+        items: {
+          type: 'object',
+          properties: {
+            key: { type: 'string', enum: keys },
+            voice: { type: 'string', description: 'الجملة اللي تتقال بصوت عالي' },
+            screen: { type: 'string', description: 'النص اللي يظهر على الشاشة، 5 كلمات بالكتير' },
+            shot: { type: 'string', description: 'وصف اللقطة' }
+          },
+          required: ['key', 'voice', 'screen', 'shot'],
+          propertyOrdering: ['key', 'voice', 'screen', 'shot']
+        }
+      },
+      caption: { type: 'string' },
+      tags: { type: 'array', items: { type: 'string' } }
+    },
+    required: ['beats', 'caption', 'tags'],
+    propertyOrdering: ['beats', 'caption', 'tags']
+  };
+}
+/* ==GEN-PROMPT-END== */
 
 var $g = function (id) { return document.getElementById(id); };
 var genForm = $g('gf'), genBtn = $g('genBtn'), genStatus = $g('genStatus'), gerrEl = $g('gerr'),
@@ -817,6 +890,17 @@ var mode = 'ai';
 var genBusy = false, genTimer = null, genStart = 0, genDetail = '';
 
 function gl() { return G[lang]; }
+
+/* ---------- target length ---------- */
+function renderDur() {
+  var g = gl();
+  $g('l-dur').textContent = g.durLabel;
+  Array.prototype.forEach.call(document.querySelectorAll('.chip.dur'), function (c) {
+    var n = Number(c.getAttribute('data-dur'));
+    c.textContent = g.durChip.replace('{n}', n);
+    c.setAttribute('aria-pressed', n === DURATION ? 'true' : 'false');
+  });
+}
 
 /* ---------- key storage ---------- */
 function getStoredKey() { try { return localStorage.getItem(GKEY_STORE) || ''; } catch (e) { return ''; } }
@@ -870,6 +954,7 @@ function renderGen() {
   $g('angle').placeholder = g.phAngle;
   genBtn.textContent = genBusy ? g.genning : g.gen;
   regenBtn.textContent = g.regen;
+  renderDur();
   renderKey();
   var code = gerrEl.getAttribute('data-code');
   if (code) setGenErr(code, gerrEl.getAttribute('data-tone'), genDetail);
@@ -933,9 +1018,10 @@ function setBusy(on) {
    code against a stubbed endpoint. It owns the request, the reply reading,
    the parse and the one shorter retry. */
 
-var SHORT_NOTE =
-'اكتب نسخة أقصر: الأجزاء الستة كلها موجودة، وكل جزء أقل من حده بمسافة، والجمل قصيرة، ' +
-'والرد لازم يبقى JSON كامل ومقفول، من غير أي كلام قبله ولا بعده.';
+function shortNote(n) {
+  return 'اكتب نسخة أقصر: كل الأجزاء (' + n + ') موجودة، وكل جزء أقل من حده بمسافة، والجمل قصيرة، ' +
+    'والرد لازم يبقى JSON كامل ومقفول، من غير أي كلام قبله ولا بعده.';
+}
 
 function genErr(code) {
   var e = new Error(code);
@@ -943,20 +1029,20 @@ function genErr(code) {
   return e;
 }
 
-function userPrompt(player, moment, angle, shorter) {
+function userPrompt(player, moment, angle, shorter, dur) {
   var p = 'اللاعب أو الفريق: ' + player + '\n' +
           'اللقطة: ' + moment + '\n' +
           'زاوية أو رقم: ' + (angle || 'مفيش');
-  if (shorter) p += '\n\n' + SHORT_NOTE;
+  if (shorter) p += '\n\n' + shortNote(structFor(dur).length);
   return p;
 }
 
-function genConfig(useSchema, noThinking, plain) {
+function genConfig(useSchema, noThinking, plain, dur) {
   var cfg = { maxOutputTokens: GEN_MAX_TOKENS };
   if (!noThinking) cfg.thinkingConfig = { thinkingLevel: GEN_THINKING };
   if (useSchema) {
     cfg.responseMimeType = 'application/json';
-    cfg.responseSchema = GEN_SCHEMA;
+    cfg.responseSchema = genSchema(dur || 45);
   } else if (!plain) {
     /* JSON mode without the schema is still a strong hint, and the parser
        copes with a model that wraps the object in a sentence */
@@ -967,10 +1053,11 @@ function genConfig(useSchema, noThinking, plain) {
 
 function post(model, ctx, useSchema, signal, opts) {
   opts = opts || {};
+  var dur = ctx.dur || 45;
   var body = {
-    systemInstruction: { parts: [{ text: SYS_PROMPT }] },
+    systemInstruction: { parts: [{ text: sysPrompt(dur) }] },
     contents: [{ role: 'user', parts: [{ text: ctx.user }] }],
-    generationConfig: genConfig(useSchema, opts.noThinking, opts.plain)
+    generationConfig: genConfig(useSchema, opts.noThinking, opts.plain, dur)
   };
   return fetch(API_ROOT + encodeURIComponent(model) + ':generateContent', {
     method: 'POST',
@@ -1046,7 +1133,7 @@ function normalizeTags(tags) {
 /* Turns a 200 reply into a script, or throws a genErr that carries
    e.meta (model, HTTP status, finishReason, thought tokens) so the UI can
    show why it failed. */
-function tryParse(r, model) {
+function tryParse(r, model, dur) {
   var ex = extractText(r);
   var fin = ex.finish || '';
   var meta = { model: model, status: r.status, finish: fin || 'none', thoughts: ex.thoughts || 0, message: ex.message || '' };
@@ -1066,11 +1153,12 @@ function tryParse(r, model) {
   if (a < 0 || b <= a) fail('errParse', cut ? 'truncated' : 'nojson');
   var obj;
   try { obj = JSON.parse(s.slice(a, b + 1)); } catch (e) { fail('errParse', cut ? 'truncated' : 'badjson'); }
+  var plan = structFor(dur || 45);
   var raw = obj && obj.beats;
-  if (!raw || raw.length < 6) fail('errParse', cut ? 'truncated' : 'beats:' + (raw ? raw.length : 0));
+  if (!raw || raw.length < plan.length) fail('errParse', cut ? 'truncated' : 'beats:' + (raw ? raw.length : 0));
   var byKey = {};
   raw.forEach(function (x) { if (x && x.key) byKey[String(x.key).toLowerCase()] = x; });
-  var beats = STRUCT.map(function (st, i) {
+  var beats = plan.map(function (st, i) {
     var bt = byKey[st.k] || raw[i] || null;
     if (!bt) return null;
     return {
@@ -1101,7 +1189,7 @@ async function askGemini(ctx, signal, budget) {
         throw genErr('errSlow');
       }
       var model = MODEL_CHAIN[i];
-      var c = { key: ctx.key, user: userPrompt(ctx.player, ctx.moment, ctx.angle, shorter) };
+      var c = { key: ctx.key, dur: ctx.dur || 45, user: userPrompt(ctx.player, ctx.moment, ctx.angle, shorter, ctx.dur) };
       var r = await post(model, c, true, signal, {});
       var reason = reasonOf(r);
       var noThinking = false;
@@ -1120,7 +1208,7 @@ async function askGemini(ctx, signal, budget) {
       }
       if (reason === 'ok') {
         try {
-          var got = tryParse(r, model);
+          var got = tryParse(r, model, ctx.dur);
           got.meta.pass = pass + 1;
           return got;
         } catch (e) {
@@ -1169,7 +1257,7 @@ async function generateScript(ctx, signal) {
   var budget = { left: function () { return GEN_TIMEOUT - (Date.now() - t0); } };
   try {
     var got = await askGemini(ctx, signal, budget);
-    return { ok: true, script: got.script, meta: got.meta };
+    return { ok: true, script: got.script, meta: got.meta, dur: ctx.dur || 45 };
   } catch (e) {
     if (e && e.gcode) return { ok: false, code: e.gcode, kind: e.kind || '', detail: diagText(e) };
     if (e && e.name === 'AbortError') {
@@ -1182,18 +1270,20 @@ async function generateScript(ctx, signal) {
 
 function showScript(res, player, moment) {
   var t = L();
+  var plan = structFor(res.dur || DURATION);
   var beats = res.beats.map(function (b, i) {
-    var st = STRUCT[i], dur = st.to - st.from, w = words(b.voice).length;
+    var st = plan[i] || plan[plan.length - 1], dur = st.to - st.from, w = words(b.voice).length;
+    var max = beatMax(dur, WPS_AI);
     return {
-      k: st.k, from: st.from, to: st.to, dur: dur, label: t.beatNames[st.k],
-      voice: b.voice, words: w, max: Math.max(4, Math.round(dur * WPS_AI)), over: w > Math.round(dur * WPS_AI),
+      k: st.k, from: st.from, to: st.to, dur: dur, label: t.beatNames[st.k] || st.k,
+      voice: b.voice, words: w, max: max, over: w > max,
       screen: b.screen || '—', shot: b.shot || '—'
     };
   });
   var totalWords = beats.reduce(function (a, b) { return a + b.words; }, 0);
   last = {
     beats: beats, totalWords: totalWords, est: Math.round(totalWords / WPS_AI),
-    wps: WPS_AI, pace: 'normal', style: 'ai', ai: true,
+    wps: WPS_AI, pace: 'normal', style: 'ai', ai: true, dur: res.dur || DURATION,
     caption: res.caption || clean(player + '. ' + moment),
     tags: res.tags
   };
@@ -1216,8 +1306,8 @@ async function runGenerate() {
   var timedOut = false;
   var to = setTimeout(function () { timedOut = true; ctrl.abort(); }, GEN_TIMEOUT);
   try {
-    var out = await generateScript({ key: key, player: player, moment: moment, angle: angle }, ctrl.signal);
-    if (out.ok) showScript(out.script, player, moment);
+    var out = await generateScript({ key: key, player: player, moment: moment, angle: angle, dur: DURATION }, ctrl.signal);
+    if (out.ok) showScript(Object.assign({}, out.script, { dur: out.dur }), player, moment);
     else if (timedOut) setGenErr('errSlow', '', out.detail);
     else setGenErr(out.code, '', out.detail);
   } catch (e) {
@@ -1259,6 +1349,16 @@ $g('keyRemove').addEventListener('click', function () {
 $g('tab-ai').addEventListener('click', function () { setMode('ai'); });
 $g('tab-manual').addEventListener('click', function () { setMode('manual'); });
 
+Array.prototype.forEach.call(document.querySelectorAll('.chip.dur'), function (c) {
+  c.addEventListener('click', function () {
+    var n = Number(c.getAttribute('data-dur'));
+    if (DURS.indexOf(n) < 0 || n === DURATION) return;
+    DURATION = n;
+    renderDur();
+    setGenErr('');
+  });
+});
+
 /* ---------- patch render + applyLang so both modes share them ---------- */
 var renderBase = render;
 render = function () {
@@ -1269,7 +1369,7 @@ render = function () {
   variantBtn.hidden = !!last.ai;
   regenBtn.hidden = !last.ai || mode !== 'ai';
   if (last.ai) {
-    var over = last.est - TOTAL, short = TOTAL - last.est;
+    var target = last.dur || TOTAL, over = last.est - target, short = target - last.est;
     if (over > 0) { hintEl.hidden = false; hintEl.textContent = g.hintLongAi; }
     else if (short > 0) { hintEl.hidden = false; hintEl.textContent = g.hintShortAi.replace('{n}', Math.round(short * last.wps)); }
   }
