@@ -70,6 +70,7 @@ footer{margin:26px 0 8px;text-align:center;font-size:13px;color:var(--muted);dir
 #gerr:not(:empty){margin:12px 0 0;padding:10px 12px;background:var(--warnbg)}
 #gerr.ok{color:#0b5d3b}
 #gerr.ok:not(:empty){background:#e8f0ec}
+#gerrDetail{font-size:12px;line-height:1.5;color:var(--muted);margin:6px 0 0;direction:ltr;text-align:left;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 button:disabled{opacity:.6;cursor:default}
 @media (prefers-reduced-motion:reduce){.spin{animation:none}}
 </style>
@@ -114,6 +115,7 @@ button:disabled{opacity:.6;cursor:default}
       <p class="status" id="genStatus" hidden></p>
     </form>
     <p id="gerr" role="alert"></p>
+    <p id="gerrDetail" dir="ltr" hidden></p>
   </section>
 
   <section id="panel-manual" hidden>
@@ -658,6 +660,15 @@ var GKEY_STORE = 'sb_gemini_key_v1';
 var MODEL_CHAIN = ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite'];
 var API_ROOT = 'https://generativelanguage.googleapis.com/v1beta/models/';
 var GEN_TIMEOUT = 75000;
+/* maxOutputTokens is a hard cutoff that also covers the model's thinking
+   tokens, so a small number truncates the reply (finishReason MAX_TOKENS,
+   empty text). Six short Arabic beats need far less than this, and the
+   thinking level below keeps the reasoning small. */
+var GEN_MAX_TOKENS = 8192;
+/* generateContent takes UPPERCASE thinking levels. 'LOW' works on every model
+   in the chain; 'MINIMAL' is a 400 on Gemini 4 and on gemini-3.8-flash. */
+var GEN_THINKING = 'LOW';
+var RETRY_MIN_MS = 12000;   /* do not start a retry with less time than this left */
 var WPS_AI = 2.6;
 var ERR_CODE = { key: 'errKey', rate: 'errRate', server: 'errServer', model: 'errModel', parse: 'errParse', blocked: 'errBlocked', other: 'errServer' };
 
@@ -759,6 +770,8 @@ var SYS_PROMPT =
 '- "على الشاشة" (screen): 5 كلمات بالكتير، أو رقم.\n' +
 '- التويست أهم جزء في الفيديو، وهو اللي يخلي الناس تكمّل.\n' +
 '- الهوك والـ cta كلام يتقال بصوت عالي، مش وصف.\n' +
+'- الرد كله قصير: كل جزء في سطر واحد جوه حد الكلمات بتاعه، ومفيش زحمة كلام.\n' +
+'- الرد لازم يكون JSON كامل ومقفول لآخره. لو حسيت إنك مش هتخلص، اختصر الكلام مش الهيكل.\n' +
 '\n' +
 'الهيكل: 6 أجزاء بالترتيب ده بالظبط، وكل جزء له حد أقصى للكلمات:\n' +
 '1) hook: من 0 لـ 5 ثواني، 12 كلمة.\n' +
@@ -798,9 +811,10 @@ var GEN_SCHEMA = {
 
 var $g = function (id) { return document.getElementById(id); };
 var genForm = $g('gf'), genBtn = $g('genBtn'), genStatus = $g('genStatus'), gerrEl = $g('gerr'),
+    gerrDetailEl = $g('gerrDetail'),
     regenBtn = $g('regenBtn'), keyInput = $g('key'), keyCard = $g('keycard');
 var mode = 'ai';
-var genBusy = false, genTimer = null, genStart = 0;
+var genBusy = false, genTimer = null, genStart = 0, genDetail = '';
 
 function gl() { return G[lang]; }
 
@@ -825,11 +839,16 @@ function renderKey() {
 }
 
 /* ---------- messages ---------- */
-function setGenErr(code, tone) {
+function setGenErr(code, tone, detail) {
   gerrEl.textContent = code ? (G[lang][code] || '') : '';
   gerrEl.className = tone === 'ok' ? 'ok' : '';
   gerrEl.setAttribute('data-code', code || '');
   gerrEl.setAttribute('data-tone', tone || '');
+  if (detail !== undefined) genDetail = detail || '';
+  if (gerrDetailEl) {
+    gerrDetailEl.textContent = code ? genDetail : '';
+    gerrDetailEl.hidden = !(code && genDetail);
+  }
 }
 
 function flashKey() {
@@ -853,7 +872,7 @@ function renderGen() {
   regenBtn.textContent = g.regen;
   renderKey();
   var code = gerrEl.getAttribute('data-code');
-  if (code) setGenErr(code, gerrEl.getAttribute('data-tone'));
+  if (code) setGenErr(code, gerrEl.getAttribute('data-tone'), genDetail);
   if (genBusy) tickStatus();
 }
 
@@ -909,26 +928,49 @@ function setBusy(on) {
 }
 
 /* ---------- the call ---------- */
+/* ==GEN-CORE-START== */
+/* Generation core. Kept free of the DOM so gen-harness.js can run this exact
+   code against a stubbed endpoint. It owns the request, the reply reading,
+   the parse and the one shorter retry. */
+
+var SHORT_NOTE =
+'اكتب نسخة أقصر: الأجزاء الستة كلها موجودة، وكل جزء أقل من حده بمسافة، والجمل قصيرة، ' +
+'والرد لازم يبقى JSON كامل ومقفول، من غير أي كلام قبله ولا بعده.';
+
 function genErr(code) {
   var e = new Error(code);
   e.gcode = code;
   return e;
 }
 
-function userPrompt(player, moment, angle) {
-  return 'اللاعب أو الفريق: ' + player + '\n' +
-         'اللقطة: ' + moment + '\n' +
-         'زاوية أو رقم: ' + (angle || 'مفيش');
+function userPrompt(player, moment, angle, shorter) {
+  var p = 'اللاعب أو الفريق: ' + player + '\n' +
+          'اللقطة: ' + moment + '\n' +
+          'زاوية أو رقم: ' + (angle || 'مفيش');
+  if (shorter) p += '\n\n' + SHORT_NOTE;
+  return p;
 }
 
-function post(model, ctx, useSchema, signal) {
-  var cfg = useSchema
-    ? { responseMimeType: 'application/json', responseSchema: GEN_SCHEMA, maxOutputTokens: 2048 }
-    : { maxOutputTokens: 2048 };
+function genConfig(useSchema, noThinking, plain) {
+  var cfg = { maxOutputTokens: GEN_MAX_TOKENS };
+  if (!noThinking) cfg.thinkingConfig = { thinkingLevel: GEN_THINKING };
+  if (useSchema) {
+    cfg.responseMimeType = 'application/json';
+    cfg.responseSchema = GEN_SCHEMA;
+  } else if (!plain) {
+    /* JSON mode without the schema is still a strong hint, and the parser
+       copes with a model that wraps the object in a sentence */
+    cfg.responseMimeType = 'application/json';
+  }
+  return cfg;
+}
+
+function post(model, ctx, useSchema, signal, opts) {
+  opts = opts || {};
   var body = {
     systemInstruction: { parts: [{ text: SYS_PROMPT }] },
     contents: [{ role: 'user', parts: [{ text: ctx.user }] }],
-    generationConfig: cfg
+    generationConfig: genConfig(useSchema, opts.noThinking, opts.plain)
   };
   return fetch(API_ROOT + encodeURIComponent(model) + ':generateContent', {
     method: 'POST',
@@ -945,10 +987,22 @@ function post(model, ctx, useSchema, signal) {
   });
 }
 
+function errMeta(r, model) {
+  var m = { model: model || '', status: (r && r.status) || 0, finish: 'none', thoughts: 0, message: '' };
+  if (r && r.data && r.data.error) {
+    m.message = String(r.data.error.message || r.data.error.status || '').slice(0, 160);
+  } else if (r && r.raw && !r.ok) {
+    m.message = String(r.raw).slice(0, 160);
+  }
+  return m;
+}
+
 function reasonOf(r) {
   if (r.ok) return 'ok';
   var msg = String(r.raw || '').slice(0, 800);
   if (r.data && r.data.error) msg = String(r.data.error.message || '') + ' ' + String(r.data.error.status || '') + ' ' + msg;
+  /* checked first: a rejected thinkingConfig also says "Unknown name" / "Invalid value" */
+  if (/thinkingConfig|thinkingLevel|thinking_level|thinkingBudget|thinking_budget/i.test(msg)) return 'thinking';
   if (/API key not valid|API_KEY_INVALID|API key expired|API key is invalid|API key not allowed/i.test(msg)) return 'key';
   if (/responseMimeType|responseSchema|response_mime_type|response_schema|Unknown name|Invalid JSON payload|Invalid value at/i.test(msg)) return 'schema';
   if (r.status === 401 || r.status === 403) return 'key';
@@ -959,15 +1013,22 @@ function reasonOf(r) {
 }
 
 function extractText(r) {
-  var cands = r.data && r.data.candidates;
+  var d = (r && r.data) || {};
+  var cands = d.candidates;
   if (!cands || !cands.length) {
-    var blocked = r.data && r.data.promptFeedback && r.data.promptFeedback.blockReason;
-    return { text: '', finish: blocked || '' };
+    var pf = d.promptFeedback || {};
+    return { text: '', finish: pf.blockReason || '', message: pf.blockReasonMessage || '', thoughts: 0 };
   }
-  var c = cands[0], parts = (c.content && c.content.parts) || [], out = '';
+  var c = cands[0] || {}, parts = (c.content && c.content.parts) || [], out = '';
   parts.forEach(function (p) { if (p && typeof p.text === 'string' && !p.thought) out += p.text; });
   if (!out) parts.forEach(function (p) { if (p && typeof p.text === 'string') out += p.text; });
-  return { text: out, finish: c.finishReason || '' };
+  var um = d.usageMetadata || {};
+  return {
+    text: out,
+    finish: c.finishReason || '',
+    message: c.finishMessage || '',
+    thoughts: um.thoughtsTokenCount || 0
+  };
 }
 
 function normalizeTags(tags) {
@@ -982,51 +1043,142 @@ function normalizeTags(tags) {
   return out.join(' ');
 }
 
-function parseScript(text, finish) {
-  if (/SAFETY|PROHIBITED|BLOCKLIST|RECITATION|SPII/.test(finish || '')) throw genErr('errBlocked');
-  var s = String(text || '').trim();
+/* Turns a 200 reply into a script, or throws a genErr that carries
+   e.meta (model, HTTP status, finishReason, thought tokens) so the UI can
+   show why it failed. */
+function tryParse(r, model) {
+  var ex = extractText(r);
+  var fin = ex.finish || '';
+  var meta = { model: model, status: r.status, finish: fin || 'none', thoughts: ex.thoughts || 0, message: ex.message || '' };
+  var cut = /MAX_TOKENS|CONTINUATION|MALFORMED_RESPONSE/.test(fin);
+  function fail(code, kind, why) {
+    var e = genErr(code);
+    e.meta = meta;
+    e.kind = kind;
+    e.why = why || '';
+    throw e;
+  }
+  if (/SAFETY|PROHIBITED|BLOCKLIST|RECITATION|SPII|LANGUAGE/.test(fin)) fail('errBlocked', 'blocked');
+  if (!String(ex.text || '').trim()) fail('errParse', cut ? 'truncated' : 'empty');
+  var s = String(ex.text).trim();
   s = s.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
   var a = s.indexOf('{'), b = s.lastIndexOf('}');
-  if (a < 0 || b <= a) throw genErr('errParse');
+  if (a < 0 || b <= a) fail('errParse', cut ? 'truncated' : 'nojson');
   var obj;
-  try { obj = JSON.parse(s.slice(a, b + 1)); } catch (e) { throw genErr('errParse'); }
+  try { obj = JSON.parse(s.slice(a, b + 1)); } catch (e) { fail('errParse', cut ? 'truncated' : 'badjson'); }
   var raw = obj && obj.beats;
-  if (!raw || raw.length < 6) throw genErr('errParse');
+  if (!raw || raw.length < 6) fail('errParse', cut ? 'truncated' : 'beats:' + (raw ? raw.length : 0));
   var byKey = {};
   raw.forEach(function (x) { if (x && x.key) byKey[String(x.key).toLowerCase()] = x; });
   var beats = STRUCT.map(function (st, i) {
-    var b = byKey[st.k] || raw[i] || null;
-    if (!b) return null;
+    var bt = byKey[st.k] || raw[i] || null;
+    if (!bt) return null;
     return {
       key: st.k,
-      voice: clean(b.voice || b.line || b.text || ''),
-      screen: clean(b.screen || b.onScreen || ''),
-      shot: clean(b.shot || b.broll || b.visual || '')
+      voice: clean(bt.voice || bt.line || bt.text || ''),
+      screen: clean(bt.screen || bt.onScreen || ''),
+      shot: clean(bt.shot || bt.broll || bt.visual || '')
     };
   });
   var bad = beats.some(function (x) { return !x || !x.voice; });
-  if (bad) throw genErr('errParse');
-  return { beats: beats, caption: clean(obj.caption || ''), tags: normalizeTags(obj.tags) };
+  if (bad) fail('errParse', cut ? 'truncated' : 'voice:missing');
+  return {
+    script: { beats: beats, caption: clean(obj.caption || ''), tags: normalizeTags(obj.tags) },
+    meta: meta
+  };
 }
 
-async function askGemini(ctx, signal) {
-  for (var i = 0; i < MODEL_CHAIN.length; i++) {
-    var model = MODEL_CHAIN[i];
-    var r = await post(model, ctx, true, signal);
-    var reason = reasonOf(r);
-    if (reason === 'schema') {
-      r = await post(model, ctx, false, signal);
-      reason = reasonOf(r);
+/* Two passes: the normal prompt, then one shorter version of the same request
+   if the first reply came back cut short or unreadable. */
+async function askGemini(ctx, signal, budget) {
+  var soft = null;
+  for (var pass = 0; pass < 2; pass++) {
+    var shorter = pass === 1;
+    var parseFailed = false;
+    for (var i = 0; i < MODEL_CHAIN.length; i++) {
+      if ((pass > 0 || i > 0) && budget && budget.left() < RETRY_MIN_MS) {
+        if (soft) throw soft;
+        throw genErr('errSlow');
+      }
+      var model = MODEL_CHAIN[i];
+      var c = { key: ctx.key, user: userPrompt(ctx.player, ctx.moment, ctx.angle, shorter) };
+      var r = await post(model, c, true, signal, {});
+      var reason = reasonOf(r);
+      var noThinking = false;
+      if (reason === 'thinking') {
+        noThinking = true;
+        r = await post(model, c, true, signal, { noThinking: true });
+        reason = reasonOf(r);
+      }
+      if (reason === 'schema') {
+        r = await post(model, c, false, signal, { noThinking: noThinking });
+        reason = reasonOf(r);
+      }
+      if (reason === 'schema') {
+        r = await post(model, c, false, signal, { noThinking: noThinking, plain: true });
+        reason = reasonOf(r);
+      }
+      if (reason === 'ok') {
+        try {
+          var got = tryParse(r, model);
+          got.meta.pass = pass + 1;
+          return got;
+        } catch (e) {
+          if (e.kind === 'blocked') throw e;
+          e.meta.pass = pass + 1;
+          soft = e;
+          parseFailed = true;
+          break;   /* one shorter retry, rather than failing straight away */
+        }
+      }
+      if (reason === 'model' || reason === 'rate') {
+        /* a model the key cannot use, or one that is out of free quota, is a
+           reason to move down the chain, not to stop */
+        var skip = genErr(ERR_CODE[reason] || 'errServer');
+        skip.meta = errMeta(r, model);
+        skip.kind = reason;
+        soft = soft || skip;
+        continue;
+      }
+      var hard = genErr(ERR_CODE[reason] || 'errServer');
+      hard.meta = errMeta(r, model);
+      hard.kind = reason;
+      throw hard;
     }
-    if (reason === 'ok') {
-      var ex = extractText(r);
-      return parseScript(ex.text, ex.finish);
-    }
-    if (reason === 'model') continue;
-    throw genErr(ERR_CODE[reason] || 'errServer');
+    if (!parseFailed) throw soft || genErr('errModel');
   }
-  throw genErr('errModel');
+  throw soft || genErr('errModel');
 }
+
+/* Small technical line shown under the friendly message. */
+function diagText(e) {
+  var m = (e && e.meta) || {}, bits = [];
+  if (m.model) bits.push(m.model);
+  if (m.finish && m.finish !== 'none') bits.push('finishReason=' + m.finish);
+  if (m.status) bits.push('HTTP ' + m.status);
+  if (m.thoughts) bits.push('thoughts=' + m.thoughts);
+  if (e && e.kind && e.kind !== 'blocked') bits.push(e.kind);
+  if (e && e.why) bits.push(e.why);
+  if (e && m.pass > 1) bits.push('try ' + m.pass);
+  if (m.message) bits.push('"' + String(m.message).slice(0, 140) + '"');
+  return bits.length ? bits.join(' · ') : 'empty';
+}
+
+async function generateScript(ctx, signal) {
+  var t0 = Date.now();
+  var budget = { left: function () { return GEN_TIMEOUT - (Date.now() - t0); } };
+  try {
+    var got = await askGemini(ctx, signal, budget);
+    return { ok: true, script: got.script, meta: got.meta };
+  } catch (e) {
+    if (e && e.gcode) return { ok: false, code: e.gcode, kind: e.kind || '', detail: diagText(e) };
+    if (e && e.name === 'AbortError') {
+      return { ok: false, code: 'errSlow', kind: 'abort', detail: 'aborted after ' + Math.round((Date.now() - t0) / 1000) + 's' };
+    }
+    return { ok: false, code: 'errNet', kind: 'net', detail: 'network: ' + String((e && e.message) || e || 'unknown').slice(0, 140) };
+  }
+}
+/* ==GEN-CORE-END== */
 
 function showScript(res, player, moment) {
   var t = L();
@@ -1064,12 +1216,14 @@ async function runGenerate() {
   var timedOut = false;
   var to = setTimeout(function () { timedOut = true; ctrl.abort(); }, GEN_TIMEOUT);
   try {
-    var res = await askGemini({ key: key, user: userPrompt(player, moment, angle) }, ctrl.signal);
-    showScript(res, player, moment);
+    var out = await generateScript({ key: key, player: player, moment: moment, angle: angle }, ctrl.signal);
+    if (out.ok) showScript(out.script, player, moment);
+    else if (timedOut) setGenErr('errSlow', '', out.detail);
+    else setGenErr(out.code, '', out.detail);
   } catch (e) {
-    if (timedOut || (e && e.name === 'AbortError')) setGenErr('errSlow');
-    else if (e && e.gcode) setGenErr(e.gcode);
-    else setGenErr('errNet');
+    if (timedOut || (e && e.name === 'AbortError')) setGenErr('errSlow', '', 'aborted');
+    else if (e && e.gcode) setGenErr(e.gcode, '', diagText(e));
+    else setGenErr('errNet', '', 'network: ' + String((e && e.message) || e || 'unknown').slice(0, 140));
   } finally {
     clearTimeout(to);
     setBusy(false);
