@@ -144,6 +144,7 @@ button:disabled{opacity:.6;cursor:default}
     <div id="caption" class="box"></div>
     <div id="tags" class="box" style="margin-top:8px"></div>
     <button type="button" id="copyCaption" class="secondary"></button>
+    <button type="button" id="downloadTxt" class="secondary"></button>
     <p class="limit" id="limit"></p>
   </section>
 
@@ -190,6 +191,7 @@ ar: {
   variant: 'صياغة تانية للهوك',
   copyScript: 'انسخ السكريبت كامل',
   copyCaption: 'انسخ الكابشن والهاشتاجات',
+  download: 'نزّل السكريبت كملف نصي (\u2066.txt\u2069)',
   copied: 'تم النسخ',
   copyFail: 'تعذر النسخ، حدّد النص وانسخه بإيدك',
   hScript: 'السكريبت',
@@ -264,6 +266,7 @@ en: {
   variant: 'Another hook wording',
   copyScript: 'Copy the full script',
   copyCaption: 'Copy caption and tags',
+  download: 'Download the script as a .txt file',
   copied: 'Copied',
   copyFail: 'Copy blocked, select the text and copy it yourself',
   hScript: 'Script',
@@ -339,7 +342,8 @@ var form = $('f'), errEl = $('err'), outEl = $('out'), beatsEl = $('beats'),
     summaryEl = $('summary'), captionEl = $('caption'), tagsEl = $('tags'),
     limitEl = $('limit'), hintEl = $('hint'), variantBtn = $('variantBtn'), exampleBtn = $('exampleBtn'),
     hookSel = $('hookStyle'), paceSel = $('pace'),
-    copyScriptBtn = $('copyScript'), copyCaptionBtn = $('copyCaption');
+    copyScriptBtn = $('copyScript'), copyCaptionBtn = $('copyCaption'),
+    downloadTxtBtn = $('downloadTxt');
 
 var FIELDS = ['topic', 'name', 'setup', 'stat', 'twist', 'ending'];
 var HOOKS = ['question', 'number', 'myth', 'coldopen', 'countdown'];
@@ -384,6 +388,7 @@ function applyLang() {
   variantBtn.textContent = t.variant;
   copyScriptBtn.textContent = t.copyScript;
   copyCaptionBtn.textContent = t.copyCaption;
+  downloadTxtBtn.textContent = t.download;
   copyScriptBtn.setAttribute('data-label', t.copyScript);
   copyCaptionBtn.setAttribute('data-label', t.copyCaption);
   $('h-script').textContent = t.hScript;
@@ -509,7 +514,7 @@ function pill(text, cls) {
 function render() {
   var t = L(), d = last;
   if (!d) return;
-  var over = d.est - TOTAL, short = 40 - d.est, hint = '', cls = '', status;
+  var over = d.est - TOTAL, short = TOTAL - d.est, hint = '', cls = '', status;
 
   summaryEl.textContent = '';
   if (over > 0) {
@@ -566,6 +571,32 @@ function scriptText() {
   }).join('\n\n');
 }
 
+/* ---------- download as .txt ---------- */
+/* The file carries the whole script with its timings, then the caption and the
+   hashtags, so it can be opened on a phone and read while recording. */
+function fullText() {
+  var t = L();
+  return scriptText() + '\n\n' + t.hCaption + ':\n' + last.caption + '\n\n' + last.tags;
+}
+function stamp() {
+  var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
+  return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes());
+}
+function downloadTxt() {
+  if (!last) return;
+  var name = 'script-45s-' + stamp() + '.txt';
+  var blob = new Blob(['\ufeff' + fullText()], { type: 'text/plain;charset=utf-8' });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+}
+
 /* ---------- clipboard ---------- */
 function copyText(text, btn) {
   var label = btn.getAttribute('data-label') || btn.textContent;
@@ -605,6 +636,7 @@ exampleBtn.addEventListener('click', function () {
 });
 copyScriptBtn.addEventListener('click', function () { if (last) copyText(scriptText(), copyScriptBtn); });
 copyCaptionBtn.addEventListener('click', function () { if (last) copyText(last.caption + '\n\n' + last.tags, copyCaptionBtn); });
+downloadTxtBtn.addEventListener('click', downloadTxt);
 ['setup', 'twist', 'ending'].forEach(function (k) {
   $(k).addEventListener('input', function () { grow(this); });
 });
@@ -652,7 +684,7 @@ var G = {
     wait: '{s} ثانية',
     slow: 'بياخد وقت أطول من المعتاد، استنى شوية كمان.',
     regen: 'اكتب نسخة تانية',
-    hintShortAi: 'السكريبت أقصر من 45 ثانية. زوّد تفاصيل اللقطة، أو حط رقم في خانة الزاوية، واضغط "اكتب نسخة تانية".',
+    hintShortAi: 'ناقص حوالي {n} كلمة عشان توصل لـ 45 ثانية. زوّد تفاصيل اللقطة، أو حط رقم في خانة الزاوية، واضغط "اكتب نسخة تانية".',
     hintLongAi: 'السكريبت أطول من 45 ثانية. اكتب نسخة تانية، ولو فضل طويل اختصر اللقطة نفسها.',
     srcAi: 'من المولّد',
     srcManual: 'بناء يدوي',
@@ -693,7 +725,7 @@ var G = {
     wait: '{s}s',
     slow: 'Taking longer than usual, hang on.',
     regen: 'Write another version',
-    hintShortAi: 'The script runs under 45 seconds. Add detail to the moment, or put a number in the angle field, then press Write another version.',
+    hintShortAi: 'About {n} words short of 45 seconds. Add detail to the moment, or put a number in the angle field, then press Write another version.',
     hintLongAi: 'The script runs past 45 seconds. Write another version, and if it still runs long, shorten the moment.',
     srcAi: 'From the generator',
     srcManual: 'Manual build',
@@ -1083,9 +1115,9 @@ render = function () {
   variantBtn.hidden = !!last.ai;
   regenBtn.hidden = !last.ai || mode !== 'ai';
   if (last.ai) {
-    var over = last.est - TOTAL, short = 40 - last.est;
+    var over = last.est - TOTAL, short = TOTAL - last.est;
     if (over > 0) { hintEl.hidden = false; hintEl.textContent = g.hintLongAi; }
-    else if (short > 0) { hintEl.hidden = false; hintEl.textContent = g.hintShortAi; }
+    else if (short > 0) { hintEl.hidden = false; hintEl.textContent = g.hintShortAi.replace('{n}', Math.round(short * last.wps)); }
   }
 };
 
